@@ -134,19 +134,34 @@ export const OPPORTUNITY_LIST = [
   }
 ];
 
-export function OpportunitiesView({ student, state, notify, navigate }) {
-  const rawList = Array.isArray(state?.opportunities) ? state.opportunities : OPPORTUNITY_LIST;
-  const currentList = useMemo(() => rawList.filter(i => !i.visibility || i.visibility === 'Public'), [rawList]);
+export function OpportunitiesView({ student, state, setState, notify, navigate }) {
+  const [liveList, setLiveList] = useState(() => (Array.isArray(state?.opportunities) ? state.opportunities : []));
+  const currentList = useMemo(() => liveList.filter(i => !i.visibility || i.visibility === 'Public'), [liveList]);
   const [search, setSearch] = useState('');
   const [viewTab, setViewTab] = useState('all'); // 'applied' | 'open' | 'all'
-  const [appliedIds, setAppliedIds] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('podar-opps-applied') || '[]');
-    } catch {
-      return [];
-    }
-  });
+  const [appliedIds, setAppliedIds] = useState([]);
   const [selectedOpp, setSelectedOpp] = useState(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    fetch('/api/opportunities', { credentials: 'same-origin' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (cancelled || !Array.isArray(data)) return;
+        setLiveList(data);
+        setState?.(prev => ({ ...prev, opportunities: data }));
+      })
+      .catch(() => {});
+    if (student?.id) {
+      fetch(`/api/career-applications?studentId=${encodeURIComponent(student.id)}`, { credentials: 'same-origin' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (!cancelled && Array.isArray(data?.opportunities)) setAppliedIds(data.opportunities);
+        })
+        .catch(() => {});
+    }
+    return () => { cancelled = true; };
+  }, [student?.id]);
 
   const searched = useMemo(() => {
     return currentList.filter(item => matchesSearchFields(item, search, ['title', 'organizer', 'category', 'prize', 'deadline', 'mode', 'team', 'summary', 'image']));
@@ -156,9 +171,17 @@ export function OpportunitiesView({ student, state, notify, navigate }) {
   const openList = useMemo(() => searched.filter(item => !appliedIds.includes(item.id)), [searched, appliedIds]);
   const filtered = viewTab === 'applied' ? appliedList : viewTab === 'open' ? openList : searched;
 
-  const handleApply = (e) => {
+  const handleApply = async (e) => {
     e.preventDefault();
     if (!selectedOpp) return;
+    if (student?.id) {
+      await fetch('/api/career-applications', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'opportunities', itemId: selectedOpp.id, studentId: student.id })
+      }).catch(() => {});
+    }
     const next = [...new Set([...appliedIds, selectedOpp.id])];
     setAppliedIds(next);
     localStorage.setItem('podar-opps-applied', JSON.stringify(next));
@@ -336,19 +359,34 @@ export const INTERNSHIP_LIST = [
   }
 ];
 
-export function InternshipsView({ student, state, notify, navigate }) {
-  const rawList = Array.isArray(state?.internships) ? state.internships : INTERNSHIP_LIST;
-  const currentList = useMemo(() => rawList.filter(i => !i.visibility || i.visibility === 'Public'), [rawList]);
+export function InternshipsView({ student, state, setState, notify, navigate }) {
+  const [liveList, setLiveList] = useState(() => (Array.isArray(state?.internships) ? state.internships : []));
+  const currentList = useMemo(() => liveList.filter(i => !i.visibility || i.visibility === 'Public'), [liveList]);
   const [search, setSearch] = useState('');
   const [viewTab, setViewTab] = useState('all'); // 'applied' | 'open' | 'all'
-  const [appliedIds, setAppliedIds] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('podar-interns-applied') || '[]');
-    } catch {
-      return [];
-    }
-  });
+  const [appliedIds, setAppliedIds] = useState([]);
   const [selectedIntern, setSelectedIntern] = useState(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    fetch('/api/internships', { credentials: 'same-origin' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (cancelled || !Array.isArray(data)) return;
+        setLiveList(data);
+        setState?.(prev => ({ ...prev, internships: data }));
+      })
+      .catch(() => {});
+    if (student?.id) {
+      fetch(`/api/career-applications?studentId=${encodeURIComponent(student.id)}`, { credentials: 'same-origin' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (!cancelled && Array.isArray(data?.internships)) setAppliedIds(data.internships);
+        })
+        .catch(() => {});
+    }
+    return () => { cancelled = true; };
+  }, [student?.id]);
 
   const searched = useMemo(() => {
     return currentList.filter(item => matchesSearchFields(item, search, ['company', 'role', 'stipend', 'duration', 'location', 'skills', 'about', 'image']));
@@ -358,9 +396,17 @@ export function InternshipsView({ student, state, notify, navigate }) {
   const openList = useMemo(() => searched.filter(item => !appliedIds.includes(item.id)), [searched, appliedIds]);
   const filtered = viewTab === 'applied' ? appliedList : viewTab === 'open' ? openList : searched;
 
-  const handleApply = (e) => {
+  const handleApply = async (e) => {
     e.preventDefault();
     if (!selectedIntern) return;
+    if (student?.id) {
+      await fetch('/api/career-applications', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'internships', itemId: selectedIntern.id, studentId: student.id })
+      }).catch(() => {});
+    }
     const next = [...new Set([...appliedIds, selectedIntern.id])];
     setAppliedIds(next);
     localStorage.setItem('podar-interns-applied', JSON.stringify(next));
@@ -534,19 +580,34 @@ export const PLACEMENT_DRIVES = [
   }
 ];
 
-export function PlacementsView({ student, state, notify, navigate }) {
-  const rawList = Array.isArray(state?.placements) ? state.placements : PLACEMENT_DRIVES;
-  const currentList = useMemo(() => rawList.filter(i => !i.visibility || i.visibility === 'Public'), [rawList]);
+export function PlacementsView({ student, state, setState, notify, navigate }) {
+  const [liveList, setLiveList] = useState(() => (Array.isArray(state?.placements) ? state.placements : []));
+  const currentList = useMemo(() => liveList.filter(i => !i.visibility || i.visibility === 'Public'), [liveList]);
   const [search, setSearch] = useState('');
   const [viewTab, setViewTab] = useState('all'); // 'applied' | 'open' | 'all'
-  const [registeredIds, setRegisteredIds] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('podar-real-drives-registered') || '[]');
-    } catch {
-      return [];
-    }
-  });
+  const [registeredIds, setRegisteredIds] = useState([]);
   const [selectedDrive, setSelectedDrive] = useState(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    fetch('/api/placements', { credentials: 'same-origin' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (cancelled || !Array.isArray(data)) return;
+        setLiveList(data);
+        setState?.(prev => ({ ...prev, placements: data }));
+      })
+      .catch(() => {});
+    if (student?.id) {
+      fetch(`/api/career-applications?studentId=${encodeURIComponent(student.id)}`, { credentials: 'same-origin' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (!cancelled && Array.isArray(data?.placements)) setRegisteredIds(data.placements);
+        })
+        .catch(() => {});
+    }
+    return () => { cancelled = true; };
+  }, [student?.id]);
 
   const searched = useMemo(() => {
     return currentList.filter(drive => matchesSearchFields(drive, search, ['company', 'role', 'package', 'date', 'eligibility', 'location', 'status', 'about', 'image']));
@@ -556,9 +617,17 @@ export function PlacementsView({ student, state, notify, navigate }) {
   const openList = useMemo(() => searched.filter(drive => !registeredIds.includes(drive.id)), [searched, registeredIds]);
   const filtered = viewTab === 'applied' ? appliedList : viewTab === 'open' ? openList : searched;
 
-  const handleRegister = (e) => {
+  const handleRegister = async (e) => {
     e.preventDefault();
     if (!selectedDrive) return;
+    if (student?.id) {
+      await fetch('/api/career-applications', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'placements', itemId: selectedDrive.id, studentId: student.id })
+      }).catch(() => {});
+    }
     const next = [...new Set([...registeredIds, selectedDrive.id])];
     setRegisteredIds(next);
     localStorage.setItem('podar-real-drives-registered', JSON.stringify(next));

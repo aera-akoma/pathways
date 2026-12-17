@@ -32,7 +32,8 @@ export function AdminDashboardView({ state, session, navigate }) {
       fetch('/api/certificates', { credentials: 'same-origin' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
     ]).then(([clicksData, certsData]) => {
       if (cancelled) return;
-      if (Array.isArray(clicksData?.clicks)) setClicks(clicksData.clicks);
+      const list = Array.isArray(clicksData) ? clicksData : (Array.isArray(clicksData?.clicks) ? clicksData.clicks : []);
+      setClicks(list);
       if (Array.isArray(certsData)) setCertificates(certsData);
     });
     return () => { cancelled = true; };

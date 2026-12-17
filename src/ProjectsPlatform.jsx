@@ -352,15 +352,10 @@ export function ProjectsPlatform({ session, student, state, setState, notify, na
         localSaved = JSON.parse(localStorage.getItem('podar_local_projects') || '[]');
       } catch (e) {}
 
-      const res = await fetch(`/api/projects?${params.toString()}`);
+      const res = await fetch(`/api/projects?${params.toString()}`, { credentials: 'same-origin' });
       if (res.ok) {
         const data = await res.json();
-        let incoming = data.posts || [];
-        if (pageNum === 1 && localSaved.length > 0) {
-          const apiIds = new Set(incoming.map(p => p.id));
-          const uniqueLocal = localSaved.filter(p => !apiIds.has(p.id));
-          incoming = [...uniqueLocal, ...incoming];
-        }
+        let incoming = Array.isArray(data) ? data : (data.posts || []);
         setPosts(prev => append ? [...prev, ...incoming] : incoming);
         setPage(data.page || 1);
         setTotalPages(data.totalPages || 1);
@@ -527,6 +522,10 @@ export function ProjectsPlatform({ session, student, state, setState, notify, na
         method: 'DELETE'
       });
       if (res.ok) {
+        try {
+          const localSaved = JSON.parse(localStorage.getItem('podar_local_projects') || '[]');
+          localStorage.setItem('podar_local_projects', JSON.stringify(localSaved.filter(p => p.id !== postId)));
+        } catch (e) {}
         setPosts(prev => prev.filter(p => p.id !== postId));
         notify?.('Project post deleted.');
       }
@@ -2070,9 +2069,10 @@ function ProjectComposerModal({
 
       if (res.ok) {
         const data = await res.json();
-        if (data?.post) {
+        const savedResp = data?.post || (data?.id ? data : null);
+        if (savedResp) {
           savedSuccessfully = true;
-          const savedPost = { ...data.post, coverAspectRatio: aspectRatio, photoFilter };
+          const savedPost = { ...savedResp, coverAspectRatio: aspectRatio, photoFilter };
           // Clear draft
           try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
           // Save to local backup cache
@@ -2586,19 +2586,19 @@ export function AdminProjectsManagementView({ state, setState, session, notify, 
 
       if (projRes.ok) {
         const d = await projRes.json();
-        setProjects(d.posts || []);
+        setProjects(Array.isArray(d) ? d : (d.posts || []));
       }
       if (repRes.ok) {
         const d = await repRes.json();
-        setReports(d.reports || []);
+        setReports(Array.isArray(d) ? d : (d.reports || []));
       }
       if (catRes.ok) {
         const d = await catRes.json();
-        setCategories(d.categories || []);
+        setCategories(Array.isArray(d) ? d : (d.categories || []));
       }
       if (statRes.ok) {
         const d = await statRes.json();
-        setStats(d.stats || {});
+        setStats(d.stats || d || {});
       }
     } catch (e) {
       console.warn('Error loading admin project data:', e);
@@ -2619,7 +2619,7 @@ export function AdminProjectsManagementView({ state, setState, session, notify, 
       const res = await fetch(`/api/projects/${post.id}/comments`);
       if (res.ok) {
         const data = await res.json();
-        setProjectComments(data.comments || []);
+        setProjectComments(Array.isArray(data) ? data : (data.comments || []));
       } else {
         setProjectComments(post.comments || []);
       }
@@ -2639,6 +2639,10 @@ export function AdminProjectsManagementView({ state, setState, session, notify, 
     try {
       const res = await fetch(`/api/projects/${postId}?isAdmin=1`, { method: 'DELETE' });
       if (res.ok) {
+        try {
+          const localSaved = JSON.parse(localStorage.getItem('podar_local_projects') || '[]');
+          localStorage.setItem('podar_local_projects', JSON.stringify(localSaved.filter(p => p.id !== postId)));
+        } catch (e) {}
         setProjects(prev => prev.filter(p => p.id !== postId));
         setReports(prev => prev.filter(r => r.postId !== postId));
         notify?.(`Project "${postTitle}" deleted successfully.`);

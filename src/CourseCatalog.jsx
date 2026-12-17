@@ -149,18 +149,7 @@ export function CourseCatalog({
   const [courseViewTab, setCourseViewTab] = useState('all'); // 'all' | 'enrolled'
 
   // Certificate Data & State
-  const [certificates, setCertificates] = useState(() => {
-    try {
-      const saved = localStorage.getItem(CERT_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {
-      console.warn('Failed to load certificates from localStorage:', e);
-    }
-    return INITIAL_CERTIFICATES;
-  });
+  const [certificates, setCertificates] = useState([]);
 
   // Google Photos Lightbox State
   const [lightboxIndex, setLightboxIndex] = useState(null);
@@ -195,21 +184,16 @@ export function CourseCatalog({
   const currentStudentId = session?.id || student?.id || '';
   const currentStudentName = student?.name || session?.name || 'Student';
 
-  // Determine API base url dynamically (relative for unified PHP server)
-  const apiBase = useMemo(() => {
-    if (typeof window !== 'undefined' && window.location.port === '5173') {
-      return 'http://localhost:5000';
-    }
-    return '';
-  }, []);
+  // Determine API base url dynamically (relative for unified PHP server / Vite proxy)
+  const apiBase = '';
 
-  // Sync certificates with backend / localStorage
+  // Sync certificates with backend
   const fetchCertificates = async () => {
     try {
-      const res = await fetch(`${apiBase}/api/certificates`);
+      const res = await fetch(`${apiBase}/api/certificates`, { credentials: 'same-origin' });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
+        if (Array.isArray(data)) {
           setCertificates(data);
           try {
             localStorage.setItem(CERT_STORAGE_KEY, JSON.stringify(data));
@@ -231,7 +215,8 @@ export function CourseCatalog({
     const owner = currentStudentId;
     setEnrollment({ owner, courses: [], loading: true, error: '' });
     try {
-      const res = await fetch(`${apiBase}/api/programs`, { credentials: 'same-origin', signal });
+      const qs = owner ? `?studentId=${encodeURIComponent(owner)}` : '';
+      const res = await fetch(`${apiBase}/api/programs${qs}`, { credentials: 'same-origin', signal });
       if (!res.ok) throw new Error('Could not load enrolled courses.');
       if (res.ok) {
         const data = await res.json();
@@ -356,6 +341,7 @@ export function CourseCatalog({
 
     const newCert = {
       id: `cert-${Date.now()}`,
+      studentId: currentStudentId,
       programTitle: uploadForm.programTitle.trim(),
       studentName: currentStudentName,
       certificateImg: uploadForm.fileData,
@@ -368,13 +354,15 @@ export function CourseCatalog({
     try {
       const res = await fetch(`${apiBase}/api/certificates`, {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newCert)
       });
       if (res.ok) {
         const data = await res.json();
-        if (data.certificate) {
-          saveCertificates([data.certificate, ...certificates.filter(c => c.id !== data.certificate.id)]);
+        const savedCert = data?.certificate || (data?.id ? data : null);
+        if (savedCert) {
+          saveCertificates([savedCert, ...certificates.filter(c => c.id !== savedCert.id)]);
           notify?.('Certificate uploaded successfully! Submitted for verification.');
           setUploadModalOpen(false);
           setUploading(false);
@@ -429,7 +417,8 @@ export function CourseCatalog({
   // Check if student has submitted for this course
   const getStudentCertForCourse = (course) => {
     return certificates.find(c =>
-      c.studentId === currentStudentId &&
+      ((c.studentId && String(c.studentId) === String(currentStudentId)) ||
+       (!c.studentId && c.studentName === currentStudentName)) &&
       (c.programId === course.id || c.programTitle?.toLowerCase() === course.title?.toLowerCase())
     );
   };

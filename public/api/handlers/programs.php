@@ -1,6 +1,41 @@
 <?php
 declare(strict_types=1);
 
+function getTableColumns(PDO $pdo, string $table): array
+{
+    static $cache = [];
+    if (isset($cache[$table])) {
+        return $cache[$table];
+    }
+    $cols = [];
+    foreach ($pdo->query("SHOW COLUMNS FROM `{$table}`")->fetchAll() as $row) {
+        $cols[$row['Field']] = true;
+    }
+    return $cache[$table] = $cols;
+}
+
+function ensureCertificateColumns(PDO $pdo): array
+{
+    static $done = false;
+    if (!$done) {
+        $done = true;
+        foreach ([
+            "ALTER TABLE certificates ADD COLUMN IF NOT EXISTS studentId VARCHAR(64) NULL",
+            "ALTER TABLE certificates ADD COLUMN IF NOT EXISTS issuer VARCHAR(150) NULL",
+            "ALTER TABLE certificates ADD COLUMN IF NOT EXISTS credentialId VARCHAR(120) NULL",
+            "ALTER TABLE certificates ADD COLUMN IF NOT EXISTS verificationCode VARCHAR(120) NULL",
+            "ALTER TABLE certificates ADD COLUMN IF NOT EXISTS adminRemarks TEXT NULL",
+            "ALTER TABLE certificates ADD COLUMN IF NOT EXISTS verifiedAt DATETIME NULL",
+        ] as $sql) {
+            try {
+                $pdo->exec($sql);
+            } catch (Throwable) {
+            }
+        }
+    }
+    return getTableColumns($pdo, 'certificates');
+}
+
 function formatProgramRow(array $row): array
 {
     foreach (['tags', 'lessons'] as $j) {
@@ -42,7 +77,38 @@ function handleProgramCertNotifRoutes(string $method, string $path): bool
             $sql = 'SELECT * FROM programs' . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' ORDER BY createdAt DESC';
             $st = $pdo->prepare($sql);
             $st->execute($params);
-            jsonResponse(array_map('formatProgramRow', $st->fetchAll()));
+            $rows = $st->fetchAll();
+
+            $clickCounts = [];
+            foreach ($pdo->query('SELECT programId, COUNT(*) AS cnt FROM program_clicks GROUP BY programId')->fetchAll() as $cc) {
+                $clickCounts[$cc['programId']] = (int)$cc['cnt'];
+            }
+
+            $studentId = trim((string)($_GET['studentId'] ?? ''));
+            if ($studentId === '') {
+                $auth = currentAuth();
+                if (($auth['role'] ?? '') === 'student') {
+                    $studentId = (string)$auth['id'];
+                }
+            }
+            $studentClicks = [];
+            if ($studentId !== '') {
+                $sc = $pdo->prepare('SELECT programId, MAX(clickedAt) AS clickedAt FROM program_clicks WHERE studentId = ? GROUP BY programId');
+                $sc->execute([$studentId]);
+                foreach ($sc->fetchAll() as $row) {
+                    $studentClicks[$row['programId']] = $row['clickedAt'];
+                }
+            }
+
+            $out = array_map(function ($row) use ($clickCounts, $studentClicks) {
+                $formatted = formatProgramRow($row);
+                $pid = $formatted['id'];
+                $formatted['clickCount'] = $clickCounts[$pid] ?? 0;
+                $formatted['studentClicked'] = array_key_exists($pid, $studentClicks);
+                $formatted['studentClickedAt'] = $studentClicks[$pid] ?? null;
+                return $formatted;
+            }, $rows);
+            jsonResponse($out);
         }
 
         if ($sub === '' && $method === 'POST') {
@@ -74,7 +140,8 @@ function handleProgramCertNotifRoutes(string $method, string $path): bool
         }
 
         if ($sub === 'all-clicks' && $method === 'GET') {
-            jsonResponse($pdo->query('SELECT * FROM program_clicks ORDER BY clickedAt DESC LIMIT 500')->fetchAll());
+            $rows = $pdo->query('SELECT pc.*, p.title AS programTitle, s.course AS studentCourse, s.rollNo AS rollNo FROM program_clicks pc LEFT JOIN programs p ON p.id = pc.programId LEFT JOIN students s ON s.id = pc.studentId ORDER BY pc.clickedAt DESC LIMIT 500')->fetchAll();
+            jsonResponse(['clicks' => $rows]);
         }
 
         if (preg_match('#^([^/]+)/click$#', $sub, $cm) && $method === 'POST') {
@@ -96,7 +163,8 @@ function handleProgramCertNotifRoutes(string $method, string $path): bool
                 ->execute([$clickId, $progId, $studentId, $studentName, $studentPhone, nowDt()]);
             $st = $pdo->prepare('SELECT * FROM program_clicks WHERE id = ?');
             $st->execute([$clickId]);
-            jsonResponse($st->fetch(), 201);
+            $row = $st->fetch() ?: ['id' => $clickId, 'programId' => $progId, 'studentId' => $studentId];
+            jsonResponse(['success' => true, 'click' => $row] + $row, 201);
         }
 
         if (preg_match('#^([^/]+)/clicks$#', $sub, $cm) && $method === 'GET') {
@@ -141,6 +209,7 @@ function handleProgramCertNotifRoutes(string $method, string $path): bool
                 jsonResponse(formatProgramRow($st->fetch()));
             }
             if ($method === 'DELETE') {
+                $pdo->prepare('DELETE FROM program_clicks WHERE programId = ?')->execute([$id]);
                 $pdo->prepare('DELETE FROM programs WHERE id = ?')->execute([$id]);
                 jsonResponse(['success' => true]);
             }
@@ -149,6 +218,7 @@ function handleProgramCertNotifRoutes(string $method, string $path): bool
 
     // --- CERTIFICATES ---
     if ($path === '/api/certificates' && $method === 'GET') {
+        $cols = ensureCertificateColumns($pdo);
         $where = [];
         $params = [];
         if (!empty($_GET['status'])) {
@@ -159,6 +229,10 @@ function handleProgramCertNotifRoutes(string $method, string $path): bool
             $where[] = 'studentName = ?';
             $params[] = $_GET['studentName'];
         }
+        if (!empty($_GET['studentId']) && isset($cols['studentId'])) {
+            $where[] = 'studentId = ?';
+            $params[] = $_GET['studentId'];
+        }
         $sql = 'SELECT * FROM certificates' . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' ORDER BY createdAt DESC';
         $st = $pdo->prepare($sql);
         $st->execute($params);
@@ -166,6 +240,7 @@ function handleProgramCertNotifRoutes(string $method, string $path): bool
     }
 
     if ($path === '/api/certificates' && $method === 'POST') {
+        $cols = ensureCertificateColumns($pdo);
         $b = getJsonBody();
         $programTitle = trim((string)($b['programTitle'] ?? ''));
         $studentName = trim((string)($b['studentName'] ?? ''));
@@ -174,11 +249,33 @@ function handleProgramCertNotifRoutes(string $method, string $path): bool
         }
         $id = (string)($b['id'] ?? randomId('cert-'));
         $now = nowDt();
-        $pdo->prepare('INSERT INTO certificates (id, programTitle, studentName, certificateImg, status, createdAt) VALUES (?, ?, ?, ?, ?, ?)')
-            ->execute([$id, $programTitle, $studentName, $b['certificateImg'] ?? null, 'pending', $now]);
+        $studentId = $b['studentId'] ?? null;
+        if (!$studentId) {
+            $sst = $pdo->prepare('SELECT id FROM students WHERE name = ? LIMIT 1');
+            $sst->execute([$studentName]);
+            $studentId = $sst->fetchColumn() ?: null;
+        }
+        $status = (string)($b['status'] ?? 'pending');
+        $fields = ['id', 'programTitle', 'studentName', 'certificateImg', 'verifiedBy', 'status', 'createdAt'];
+        $values = [$id, $programTitle, $studentName, $b['certificateImg'] ?? ($b['fileData'] ?? null), $b['verifiedBy'] ?? null, $status, $now];
+        foreach ([
+            'studentId' => $studentId,
+            'issuer' => $b['issuer'] ?? 'Academic Partner',
+            'credentialId' => $b['credentialId'] ?? null,
+            'verificationCode' => $b['verificationCode'] ?? null,
+        ] as $optCol => $optVal) {
+            if (isset($cols[$optCol])) {
+                $fields[] = $optCol;
+                $values[] = $optVal;
+            }
+        }
+        $placeholders = implode(', ', array_fill(0, count($fields), '?'));
+        $colList = implode(', ', array_map(fn($c) => "`{$c}`", $fields));
+        $pdo->prepare("INSERT INTO certificates ({$colList}) VALUES ({$placeholders})")->execute($values);
         $st = $pdo->prepare('SELECT * FROM certificates WHERE id = ?');
         $st->execute([$id]);
-        jsonResponse($st->fetch(), 201);
+        $certRow = $st->fetch();
+        jsonResponse(['success' => true, 'certificate' => $certRow] + ($certRow ?: []), 201);
     }
 
     if (preg_match('#^/api/certificates/verify/([^/]+)$#', $path, $m) && $method === 'GET') {
@@ -189,24 +286,47 @@ function handleProgramCertNotifRoutes(string $method, string $path): bool
         if (!$cert) {
             jsonError('Certificate number not found in Podar Pathways registry.', 404);
         }
-        jsonResponse(['verified' => $cert['status'] === 'verified', 'certificate' => $cert]);
+        jsonResponse(['verified' => $cert['status'] === 'verified', 'valid' => $cert['status'] === 'verified', 'certificate' => $cert]);
     }
 
     if (preg_match('#^/api/certificates/([^/]+)/verify$#', $path, $m) && $method === 'PUT') {
+        $cols = ensureCertificateColumns($pdo);
         $id = urldecode($m[1]);
         $b = getJsonBody();
         $status = (string)($b['status'] ?? 'verified');
         $verifiedBy = (string)($b['verifiedBy'] ?? 'Podar Administration');
+        $verificationCode = $b['verificationCode'] ?? null;
+        $adminRemarks = $b['adminRemarks'] ?? null;
         $st = $pdo->prepare('SELECT * FROM certificates WHERE id = ? LIMIT 1');
         $st->execute([$id]);
         $cert = $st->fetch();
         if (!$cert) {
             jsonError('Certificate not found.', 404);
         }
-        $pdo->prepare('UPDATE certificates SET status = ?, verifiedBy = ? WHERE id = ?')->execute([$status, $verifiedBy, $id]);
+        $sets = ['status = ?', 'verifiedBy = ?'];
+        $vals = [$status, $verifiedBy];
+        if (isset($cols['verificationCode']) && $verificationCode !== null) {
+            $sets[] = 'verificationCode = ?';
+            $vals[] = $verificationCode;
+        }
+        if (isset($cols['adminRemarks']) && $adminRemarks !== null) {
+            $sets[] = 'adminRemarks = ?';
+            $vals[] = $adminRemarks;
+        }
+        if (isset($cols['verifiedAt'])) {
+            $sets[] = 'verifiedAt = ?';
+            $vals[] = $status === 'verified' ? nowDt() : null;
+        }
+        $vals[] = $id;
+        $pdo->prepare('UPDATE certificates SET ' . implode(', ', $sets) . ' WHERE id = ?')->execute($vals);
         if ($status === 'verified' && $cert['status'] !== 'verified') {
-            $pdo->prepare('UPDATE students SET certificates = certificates + 1, score = LEAST(100, score + 10) WHERE name = ?')
-                ->execute([$cert['studentName']]);
+            if (!empty($cert['studentId'])) {
+                $pdo->prepare('UPDATE students SET certificates = certificates + 1, score = LEAST(100, score + 10) WHERE id = ?')
+                    ->execute([$cert['studentId']]);
+            } else {
+                $pdo->prepare('UPDATE students SET certificates = certificates + 1, score = LEAST(100, score + 10) WHERE name = ?')
+                    ->execute([$cert['studentName']]);
+            }
         }
         $st->execute([$id]);
         jsonResponse($st->fetch());
@@ -214,6 +334,16 @@ function handleProgramCertNotifRoutes(string $method, string $path): bool
 
     if (preg_match('#^/api/certificates/([^/]+)$#', $path, $m) && $method === 'DELETE') {
         $id = urldecode($m[1]);
+        $st = $pdo->prepare('SELECT * FROM certificates WHERE id = ? LIMIT 1');
+        $st->execute([$id]);
+        $cert = $st->fetch();
+        if ($cert && $cert['status'] === 'verified') {
+            if (!empty($cert['studentId'])) {
+                $pdo->prepare('UPDATE students SET certificates = GREATEST(0, certificates - 1) WHERE id = ?')->execute([$cert['studentId']]);
+            } else {
+                $pdo->prepare('UPDATE students SET certificates = GREATEST(0, certificates - 1) WHERE name = ?')->execute([$cert['studentName']]);
+            }
+        }
         $pdo->prepare('DELETE FROM certificates WHERE id = ?')->execute([$id]);
         jsonResponse(['success' => true]);
     }

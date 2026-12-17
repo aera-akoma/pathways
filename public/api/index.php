@@ -8,6 +8,7 @@ require_once __DIR__ . '/handlers/students.php';
 require_once __DIR__ . '/handlers/programs.php';
 require_once __DIR__ . '/handlers/academic.php';
 require_once __DIR__ . '/handlers/projects.php';
+require_once __DIR__ . '/handlers/careers.php';
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 $rawUri = $_SERVER['REQUEST_URI'] ?? '/api/health';
@@ -31,6 +32,7 @@ try {
     if (handleProgramCertNotifRoutes($method, $path)) exit;
     if (handleAcademicRoutes($method, $path)) exit;
     if (handleProjectRoutes($method, $path)) exit;
+    if (handleCareerRoutes($method, $path)) exit;
 
     jsonError('API endpoint not found.', 404);
 } catch (Throwable $e) {

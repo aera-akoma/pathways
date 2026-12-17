@@ -114,7 +114,7 @@ export function CourseAdminStudio({ state, setState, notify, navigate }) {
       }
       if (clicksRes.ok) {
         const cData = await clicksRes.json();
-        setClicks(Array.isArray(cData?.clicks) ? cData.clicks : []);
+        setClicks(Array.isArray(cData) ? cData : (Array.isArray(cData?.clicks) ? cData.clicks : []));
       }
     } catch {
       notify?.('Could not sync studio data from server.');
@@ -208,6 +208,7 @@ export function CourseAdminStudio({ state, setState, notify, navigate }) {
       const isEdit = !!courseData.id;
       const res = await fetch(isEdit ? `/api/programs/${encodeURIComponent(courseData.id)}` : '/api/programs', {
         method: isEdit ? 'PUT' : 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
@@ -227,7 +228,10 @@ export function CourseAdminStudio({ state, setState, notify, navigate }) {
   const handleDeleteCourse = async (course) => {
     if (!window.confirm(`Delete "${course.title}" permanently?`)) return;
     try {
-      const res = await fetch(`/api/programs/${encodeURIComponent(course.id)}`, { method: 'DELETE' });
+      const res = await fetch(`/api/programs/${encodeURIComponent(course.id)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin'
+      });
       if (!res.ok) throw new Error('Delete failed');
       await refreshStudioData();
       notify?.('Course deleted.');

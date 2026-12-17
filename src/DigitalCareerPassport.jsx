@@ -60,10 +60,11 @@ export function DigitalCareerPassport({ student, notify, navigate }) {
     ]).then(([certsData, projData]) => {
       if (cancelled) return;
       if (Array.isArray(certsData)) {
-        setCertificates(certsData.filter(c => !s.id || String(c.studentId) === String(s.id)));
+        setCertificates(certsData.filter(c => !s.id || (c.studentId ? String(c.studentId) === String(s.id) : c.studentName === s.name)));
       }
-      if (Array.isArray(projData?.posts)) {
-        setProjects(projData.posts.filter(p => !s.id || String(p.studentId) === String(s.id)));
+      const projList = Array.isArray(projData) ? projData : (Array.isArray(projData?.posts) ? projData.posts : null);
+      if (projList) {
+        setProjects(projList.filter(p => !s.id || String(p.studentId) === String(s.id)));
       }
     });
     return () => { cancelled = true; };

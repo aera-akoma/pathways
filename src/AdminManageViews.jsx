@@ -2073,7 +2073,7 @@ export function AdminUserManagementView({ state, setState, session, notify, navi
     fetch('/api/admins', { credentials: 'same-origin' })
       .then(res => res.ok ? res.json() : null)
       .then(data => {
-        if (Array.isArray(data) && data.length > 0) {
+        if (Array.isArray(data)) {
           const mapped = data.map(a => ({
             ...a,
             isMain: isMainAdminAccount(a),
@@ -2691,13 +2691,7 @@ export function AdminUserManagementView({ state, setState, session, notify, navi
 const CERT_STORAGE_KEY = 'podar-pathways-certificates';
 
 export function AdminCertificatesView({ state, setState, session, notify, navigate }) {
-  const [certificates, setCertificates] = useState(() => {
-    try {
-      const saved = localStorage.getItem(CERT_STORAGE_KEY);
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return INITIAL_CERTIFICATES;
-  });
+  const [certificates, setCertificates] = useState([]);
 
   const [activeFilter, setActiveFilter] = useState('all'); // 'all' | 'pending' | 'verified' | 'rejected'
   const [courseFilter, setCourseFilter] = useState('all'); // 'all' | 'BCA' | 'MCA' | etc.
@@ -2713,7 +2707,7 @@ export function AdminCertificatesView({ state, setState, session, notify, naviga
     fetch('/api/certificates', { credentials: 'same-origin' })
       .then(res => res.ok ? res.json() : null)
       .then(data => {
-        if (Array.isArray(data) && data.length > 0) {
+        if (Array.isArray(data)) {
           setCertificates(data);
           try {
             localStorage.setItem(CERT_STORAGE_KEY, JSON.stringify(data));

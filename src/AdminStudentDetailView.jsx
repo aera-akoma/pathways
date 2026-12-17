@@ -35,11 +35,11 @@ export function AdminStudentDetailView({ studentId, student: initialStudent, sta
       if (studData && studData.id) {
         setStudent(prev => ({ ...(prev || {}), ...studData }));
       }
-      const allClicks = Array.isArray(clicksData?.clicks) ? clicksData.clicks : [];
+      const allClicks = Array.isArray(clicksData) ? clicksData : (Array.isArray(clicksData?.clicks) ? clicksData.clicks : []);
       setCourseClicks(allClicks.filter(ck => String(ck.studentId) === String(studentId)));
 
       const allCerts = Array.isArray(certsData) ? certsData : [];
-      setCertificates(allCerts.filter(c => String(c.studentId) === String(studentId)));
+      setCertificates(allCerts.filter(c => (c.studentId && String(c.studentId) === String(studentId)) || (student?.name && c.studentName === student.name)));
     }).finally(() => {
       if (!cancelled) setLoading(false);
     });

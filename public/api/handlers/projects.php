@@ -125,11 +125,17 @@ function handleProjectRoutes(string $method, string $path): bool
     }
 
     if ($path === '/api/projects/admin/stats' && $method === 'GET') {
+        $totalPosts = (int)$pdo->query('SELECT COUNT(*) FROM project_posts')->fetchColumn();
+        $pendingReports = (int)$pdo->query("SELECT COUNT(*) FROM project_reports WHERE status = 'pending'")->fetchColumn();
+        $creatorsCount = (int)$pdo->query('SELECT COUNT(DISTINCT studentId) FROM project_posts')->fetchColumn();
         jsonResponse([
-            'totalPosts' => (int)$pdo->query('SELECT COUNT(*) FROM project_posts')->fetchColumn(),
+            'totalPosts' => $totalPosts,
+            'totalProjects' => $totalPosts,
             'totalLikes' => (int)$pdo->query('SELECT COUNT(*) FROM project_likes')->fetchColumn(),
             'totalComments' => (int)$pdo->query('SELECT COUNT(*) FROM project_comments')->fetchColumn(),
-            'pendingReports' => (int)$pdo->query("SELECT COUNT(*) FROM project_reports WHERE status = 'pending'")->fetchColumn(),
+            'pendingReports' => $pendingReports,
+            'reportedCount' => $pendingReports,
+            'creatorsCount' => $creatorsCount,
         ]);
     }
 
@@ -262,7 +268,12 @@ function handleProjectRoutes(string $method, string $path): bool
             $pdo->prepare('DELETE FROM project_comments WHERE postId = ?')->execute([$id]);
             $pdo->prepare('DELETE FROM project_likes WHERE postId = ?')->execute([$id]);
             $pdo->prepare('DELETE FROM project_bookmarks WHERE postId = ?')->execute([$id]);
+            $pdo->prepare('DELETE FROM project_reports WHERE postId = ?')->execute([$id]);
+            $pdo->prepare('DELETE FROM project_notifications WHERE postId = ?')->execute([$id]);
             $pdo->prepare('DELETE FROM project_posts WHERE id = ?')->execute([$id]);
+            if (!empty($post['studentId'])) {
+                $pdo->prepare('UPDATE students SET projects = GREATEST(0, projects - 1) WHERE id = ?')->execute([$post['studentId']]);
+            }
             jsonResponse(['success' => true]);
         }
     }

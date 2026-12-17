@@ -221,7 +221,9 @@ function toDomainRecord(form, kind, existing = null) {
 
 export function CareerAdminStudio({ kind, state, setState, notify }) {
   const cfg = CONFIGS[kind];
-  const rawItems = state?.[cfg.stateKey] || [];
+  const [rawItems, setRawItems] = useState(() => state?.[cfg.stateKey] || []);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const items = useMemo(() => rawItems.map(i => toNormalized(i, kind)), [rawItems, kind]);
 
   const [activeModule, setActiveModule] = useState(null); // null | library | drafts | editor | scheduled | analytics | seo
@@ -230,6 +232,31 @@ export function CareerAdminStudio({ kind, state, setState, notify }) {
   const [editorItem, setEditorItem] = useState(() => createEmpty(kind));
   const [inlineDates, setInlineDates] = useState({});
   const coverRef = useRef(null);
+
+  const refreshStudioItems = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/${kind}?studio=1`, { credentials: 'same-origin' });
+      if (res.ok) {
+        const list = await res.json();
+        if (Array.isArray(list)) {
+          setRawItems(list);
+          setState?.(prev => ({
+            ...prev,
+            [cfg.stateKey]: list.filter(x => (x.visibility || 'Public') === 'Public')
+          }));
+        }
+      }
+    } catch {
+      notify?.(`Could not sync ${cfg.plural.toLowerCase()} from server.`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    refreshStudioItems();
+  }, [kind]);
 
   const [seo, setSeo] = useState(() => {
     try {
@@ -288,7 +315,7 @@ export function CareerAdminStudio({ kind, state, setState, notify }) {
     setActiveModule('editor');
   };
 
-  const saveItem = (form, overrideVis = null, overrideScheduled = null) => {
+  const saveItem = async (form, overrideVis = null, overrideScheduled = null) => {
     const visibility = overrideVis || form.visibility || 'Public';
     if (!form._primary.trim() || !form._secondary.trim()) {
       notify?.(`Please enter both ${cfg.primaryLabel.replace(' *', '')} and ${cfg.secondaryLabel.replace(' *', '')}.`);
@@ -306,25 +333,44 @@ export function CareerAdminStudio({ kind, state, setState, notify }) {
       existing
     );
 
-    setState(prev => {
-      const list = prev?.[cfg.stateKey] || [];
-      const updatedList = existing
-        ? list.map(x => (x.id === existing.id ? nextRecord : x))
-        : [nextRecord, ...list];
-      return { ...prev, [cfg.stateKey]: updatedList };
-    });
-
-    notify?.(`${cfg.singular} "${nextRecord.role || nextRecord.title || nextRecord.company}" ${existing ? 'updated' : 'saved'} (${visibility}).`);
-    setActiveModule('library');
+    setSaving(true);
+    try {
+      const res = await fetch(existing ? `/api/${kind}/${encodeURIComponent(existing.id)}` : `/api/${kind}`, {
+        method: existing ? 'PUT' : 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextRecord)
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || `Could not save ${cfg.singular.toLowerCase()}.`);
+      }
+      await refreshStudioItems();
+      notify?.(`${cfg.singular} "${nextRecord.role || nextRecord.title || nextRecord.company}" ${existing ? 'updated' : 'saved'} (${visibility}).`);
+      setActiveModule('library');
+    } catch (err) {
+      notify?.(err.message || `Could not save ${cfg.singular.toLowerCase()}.`);
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleDelete = (item) => {
+  const handleDelete = async (item) => {
     if (!window.confirm(`Delete "${item._secondary}" (${item._primary})?`)) return;
-    setState(prev => ({
-      ...prev,
-      [cfg.stateKey]: (prev?.[cfg.stateKey] || []).filter(x => x.id !== item.id)
-    }));
-    notify?.(`${cfg.singular} deleted.`);
+    try {
+      const res = await fetch(`/api/${kind}/${encodeURIComponent(item.id)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin'
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || 'Delete failed');
+      }
+      await refreshStudioItems();
+      notify?.(`${cfg.singular} deleted.`);
+    } catch (err) {
+      notify?.(err.message || `Could not delete ${cfg.singular.toLowerCase()}.`);
+    }
   };
 
   const handleCoverFile = (e) => {
